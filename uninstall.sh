@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Cleanly remove agent-batch symlinks created by install.sh.
 set -euo pipefail
 
 TARGETS=(
@@ -7,13 +8,16 @@ TARGETS=(
   "$HOME/.codex/skills/agent-batch"
   "$HOME/.gemini/skills/agent-batch"
   "$HOME/.cursor/skills/agent-batch"
+  "$HOME/.config/opencode/skills/agent-batch"
 )
 
-for link in "${TARGETS[@]}"; do
-  if [[ -L "$link" ]]; then
-    rm -f "$link"
-    echo "✓ Removed symlink: $link"
-  elif [[ -e "$link" ]]; then
-    echo "! Skipped non-symlink path: $link (remove manually if desired)"
+REMOVED=0
+for dest in "${TARGETS[@]}"; do
+  if [[ -L "$dest" ]]; then
+    rm "$dest"
+    echo "✓ Removed symlink: $dest"
+    REMOVED=$((REMOVED + 1))
   fi
 done
+
+echo "Done ($REMOVED symlinks removed)."

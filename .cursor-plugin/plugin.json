@@ -1,0 +1,21 @@
+{
+  "name": "agent-batch",
+  "displayName": "Agent Batch",
+  "version": "1.0.0",
+  "description": "Atomic multi-file search (peek), multi-range slicing (slice), word-boundary guarded batch refactoring with auto-rollback (replace), A/B benchmark & offline token audit.",
+  "author": {
+    "name": "nick353",
+    "url": "https://github.com/nick353"
+  },
+  "homepage": "https://github.com/nick353/agent-batch-skill",
+  "repository": "https://github.com/nick353/agent-batch-skill",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "token-optimization",
+    "refactoring",
+    "cursor",
+    "safety"
+  ],
+  "skills": "./skills/"
+}

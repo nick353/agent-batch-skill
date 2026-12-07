@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install agent-batch skill across Claude Code, OpenAI Codex, Gemini CLI, Cursor & Universal .agents/skills.
+# Install agent-batch skill across Claude Code, OpenAI Codex, Gemini CLI, Cursor, OpenCode & Universal .agents/skills.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -17,6 +17,7 @@ TARGETS=(
   "$HOME/.codex/skills"
   "$HOME/.gemini/skills"
   "$HOME/.cursor/skills"
+  "$HOME/.config/opencode/skills"
 )
 
 INSTALLED=0
@@ -37,4 +38,4 @@ done
 
 echo ""
 echo "Done ($INSTALLED agent skill directories linked)."
-echo "Quick verify: python3 \"$SKILL_SRC/scripts/agent_batch.py\" --help"
+echo "Audit your past session token waste: python3 \"$SKILL_SRC/scripts/agent_batch.py\" audit"

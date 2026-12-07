@@ -1,0 +1,26 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "agent-batch-skill",
+  "description": "Zero-dependency atomic multi-file search (peek), slicing (slice), word-boundary batch refactoring with auto-rollback (replace), A/B benchmark (bench) & offline token-waste audit.",
+  "owner": {
+    "name": "nick353",
+    "url": "https://github.com/nick353"
+  },
+  "plugins": [
+    {
+      "name": "agent-batch",
+      "description": "Replace 25-turn Read/Edit ping-pong and fragile python -c one-liners with one crash-safe, word-boundary guarded CLI.",
+      "version": "1.0.0",
+      "source": "./",
+      "category": "productivity",
+      "keywords": [
+        "agent-skills",
+        "token-optimization",
+        "refactoring",
+        "batch-edit",
+        "safety",
+        "benchmark"
+      ]
+    }
+  ]
+}

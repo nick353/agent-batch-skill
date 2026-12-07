@@ -175,5 +175,104 @@ class AgentBatchTests(unittest.TestCase):
             self.assertFalse(json.loads(r_tampered.stdout)["task2_audit"]["sources_intact"])
 
 
+    def test_audit_offline_claude_and_codex_logs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdir = root / "claude_projects" / "proj1"
+            xdir = root / "codex_sessions" / "2026"
+            cdir.mkdir(parents=True)
+            xdir.mkdir(parents=True)
+
+            # Simulate a 4-turn Claude Read streak + 1 ad-hoc python3 -c + 1 agent_batch.py call
+            secret_marker = "SUPER_SECRET_PATH_DO_NOT_PRINT"
+            claude_lines = []
+            for i, tok in enumerate([10000, 15000, 20000, 25000], start=1):
+                claude_lines.append(json.dumps({
+                    "type": "assistant",
+                    "requestId": f"req_read_{i}",
+                    "message": {
+                        "id": f"msg_read_{i}",
+                        "role": "assistant",
+                        "content": [{"type": "tool_use", "name": "Read", "input": {"file_path": f"/{secret_marker}/f{i}.py"}}],
+                        "usage": {"input_tokens": 1000, "cache_read_input_tokens": tok - 1000, "output_tokens": 50},
+                    },
+                }))
+            claude_lines.append(json.dumps({
+                "type": "assistant",
+                "requestId": "req_adhoc",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "python3 -c \"print(1)\""}}],
+                    "usage": {"input_tokens": 5000},
+                },
+            }))
+            claude_lines.append(json.dumps({
+                "type": "assistant",
+                "requestId": "req_abatch",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "python3 ~/.agents/skills/agent-batch/scripts/agent_batch.py peek foo src/"}}],
+                    "usage": {"input_tokens": 5000},
+                },
+            }))
+            (cdir / "s1.jsonl").write_text("\n".join(claude_lines) + "\n", encoding="utf-8")
+
+            # Simulate a 3-turn Codex shell read streak wrapped in /bin/zsh -lc
+            codex_lines = [
+                json.dumps({"type": "token_usage_record", "payload": {"turn_token_usage": {"input_tokens": 8000}}}),
+                json.dumps({"type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "input": {"cmd": ["/bin/zsh", "-lc", "rg foo src/"]}}}),
+                json.dumps({"type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "input": {"cmd": ["/bin/zsh", "-lc", "sed -n '1,30p' src/a.py"]}}}),
+                json.dumps({"type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "input": {"cmd": ["/bin/zsh", "-lc", "cat src/b.py"]}}}),
+            ]
+            (xdir / "c1.jsonl").write_text("\n".join(codex_lines) + "\n", encoding="utf-8")
+
+            p_json = run_cli("audit", "--days", "0", "--claude-dir", str(cdir), "--codex-dir", str(xdir), "--json")
+            self.assertEqual(p_json.returncode, 0, p_json.stderr)
+            self.assertNotIn(secret_marker, p_json.stdout)
+            rep = json.loads(p_json.stdout)
+            self.assertEqual(rep["sessions_scanned"], 2)
+            self.assertEqual(rep["read_pingpong_streaks"], 2)
+            # Claude 4-read streak => 3 extra turns (15000 + 20000 + 25000 = 60000); Codex 3-read streak => 2 extra turns (8000 + 8000 = 16000)
+            self.assertEqual(rep["compressible_read_turns"], 5)
+            self.assertEqual(rep["measured_replayed_read_tokens"], 76000)
+            self.assertEqual(rep["fragile_adhoc_oneliners"], 1)
+            self.assertEqual(rep["agent_batch_calls"], 1)
+
+            p_human = run_cli("audit", "--days", "0", "--claude-dir", str(cdir), "--codex-dir", str(xdir))
+            self.assertEqual(p_human.returncode, 0, p_human.stderr)
+            self.assertNotIn(secret_marker, p_human.stdout)
+            self.assertIn("76.0K (76,000) measured", p_human.stdout)
+
+    def test_plugin_manifests_and_svg_assets_are_valid(self):
+        import xml.etree.ElementTree as ET
+
+        repo_root = SCRIPT.parents[3]
+        manifests = [
+            ".claude-plugin/marketplace.json",
+            ".claude-plugin/plugin.json",
+            ".agents/plugins/marketplace.json",
+            ".codex-plugin/plugin.json",
+            ".cursor-plugin/plugin.json",
+            ".antigravity-plugin/plugin.json",
+        ]
+        for rel in manifests:
+            mp = repo_root / rel
+            self.assertTrue(mp.is_file(), f"Missing manifest: {rel}")
+            data = json.loads(mp.read_text(encoding="utf-8"))
+            self.assertIsInstance(data, dict)
+            skills_ref = data.get("skills")
+            if isinstance(skills_ref, str):
+                self.assertTrue((repo_root / skills_ref).is_dir(), f"Invalid skills dir in {rel}")
+            elif isinstance(skills_ref, list):
+                for sref in skills_ref:
+                    self.assertTrue((repo_root / sref / "SKILL.md").is_file(), f"Missing SKILL.md for {sref} in {rel}")
+
+        for svg_rel in ["assets/hero-banner.svg", "assets/before-after.svg", "assets/benchmark-chart.svg"]:
+            sp = repo_root / svg_rel
+            self.assertTrue(sp.is_file(), f"Missing SVG: {svg_rel}")
+            root_el = ET.fromstring(sp.read_text(encoding="utf-8"))
+            self.assertTrue(root_el.tag.endswith("svg"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,83 +1,91 @@
 <div align="center">
 
-# Agent Batch Skill（エージェント高速・安全バッチスキル）
+<img src="assets/hero-banner.svg" alt="Agent Batch Skill" width="100%">
 
-**AIコーディングエージェントの複数ファイル検索＋周辺抜粋（`peek`）・複数箇所まとめ読み（`slice`）・語境界ガード＆テスト失敗時自動ロールバック付き一括置換（`replace`）・隔離A/B反証ベンチマーク（`bench`）を1コマンドで提供するゼロ依存スキル。**
+<br>
 
-***Claude Code**・**OpenAI Codex**・**Gemini CLI / Antigravity**・**Cursor** 対応。Python 3 標準ライブラリのみで動作。*
+[![GitHub Stars](https://img.shields.io/github/stars/nick353/agent-batch-skill?style=flat-square&color=10B981&label=stars)](https://github.com/nick353/agent-batch-skill/stargazers)
+[![Release](https://img.shields.io/github/v/release/nick353/agent-batch-skill?style=flat-square&color=0EA5E9)](https://github.com/nick353/agent-batch-skill/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/nick353/agent-batch-skill/ci.yml?branch=main&style=flat-square&label=CI%20%28Ubuntu%20%C2%B7%20macOS%20%C2%B7%20Windows%29)](https://github.com/nick353/agent-batch-skill/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
 
-[English](README.md) | [日本語](README.ja.md)
+**Claude Code · OpenAI Codex · Gemini CLI / Antigravity · Cursor · OpenCode ネイティブ対応（Python 3.8+ 標準ライブラリのみ・外部依存ゼロ）**
+
+[**English**](README.md) · [**日本語**](README.ja.md) · [**简体中文**](README.zh-CN.md)
 
 </div>
 
 ---
 
-## 解決する課題と弊害防止の設計
+## なぜ Agent Batch か？（省トークン・安全スタックの最後の1ピース）
 
-AIエージェントが複数ファイルを調査・編集するとき、2つの大きなムダと事故が起きます：
-1. **読み書きの往復膨張**: `Read` / `Edit` を何十回も往復するたび、巨大な会話履歴が毎回再送されてトークンと時間が膨らむ。
-2. **即興ワンライナーの事故**: LLMにその場で `python3 -c "..."` やヒアドキュメントを書かせると、クォート崩れの `SyntaxError`、長い別識別子（`fooLegacy` 等）を巻き込む部分一致破壊、ループ途中クラッシュによる「半分だけ書き換わった破損状態」が発生する。
+AIコーディングエージェントが複数ファイルを扱うとき、2つの大きな浪費と破損事故が起きます：
+1. **`Read` / `Edit` の25往復ピンポン**: ファイルを1枚ずつ開くたび、50KB超の会話履歴が毎回丸ごと再送され、1回のリネームで60万トークン以上を消費する。
+2. **即興 `python3 -c` ワンライナーの事故**: その場で書かせた置換スクリプトがクォート崩れで `SyntaxError` を起こしたり、`fooLegacy` のような長い別識別子を巻き込んで壊したり、ループ途中で落ちてリポジトリを半壊させる。
 
-**Agent Batch** は、即興スクリプトの手書きを廃止し、**5重の安全装置を備えた固定CLI（`agent_batch.py`）** と **「使う場面／使わない場面」を明確に区切った `SKILL.md`** を組み合わせることで、弊害ゼロでトークン効率と速度を引き上げます。
+<p align="center">
+  <img src="assets/before-after.svg" alt="Before vs After Agent Batch" width="100%">
+</p>
 
-### 5重の安全装置
-1. **語境界ガード（`--word`）**: `computeOrderSubtotal` だけを置換し、`computeOrderSubtotalLegacy` や `recomputeOrderSubtotal` を1文字も傷つけません。
-2. **近似識別子（罠）の自動検知**: `--word` を付け忘れても、長い別識別子を検知した時点で **0ファイル書き込みのまま安全停止** します。
-3. **件数アサート（`--expect-files` / `--expect-total`）**: 想定件数と1件でも違えばディスクに1バイトも書きません。
-4. **改行コード・実行権限の完全保持＋原子置換**: `CRLF`/`LF` と `chmod` 権限を保ち、一時ファイル＋`os.replace()` で原子更新します。
-5. **検証コマンド一体実行＋失敗時自動ロールバック（`--verify`）**: 置換直後にテストを実行し、万一テストが落ちたら **変更した全ファイルを元のバイト列へ自動復元** します。
+出力文を短くする [`caveman`](https://github.com/JuliusBrussee/caveman) やビルドログを圧縮する [`rtk`](https://github.com/rtk-ai/rtk) と**100%併用可能**で、それらが扱わない「複数ファイル横断調査・抜粋・安全な一括置換」を受け持ちます。
 
 ---
 
-## インストール（1行）
+## 30秒インストール（`curl | bash` 不使用・完全透明）
 
-### 方法1: `npx skills`（Agent Skills 標準）
-
+### 方法1: `npx skills`（Agent Skills / `skills.sh` 標準）
 ```bash
 npx skills add nick353/agent-batch-skill -g
 ```
 
-### 方法2: `git clone` ＋ インストーラ（Node.js 不要）
+### 方法2: Claude Code 公式プラグインマーケットプレイス
+```text
+/plugin marketplace add nick353/agent-batch-skill
+/plugin install agent-batch@agent-batch-skill
+```
+*（`.codex-plugin` / `.cursor-plugin` / `.antigravity-plugin` / `.agents/plugins` もすべて同梱しています）*
 
-`~/.agents/skills`・`~/.claude/skills`・`~/.codex/skills`・`~/.gemini/skills`・`~/.cursor/skills` へ自動でリンクします：
-
+### 方法3: Node.js 不要の `git clone` ＋ シンボリックリンク導入
 ```bash
 git clone https://github.com/nick353/agent-batch-skill.git ~/agent-batch-skill && ~/agent-batch-skill/install.sh
 ```
+アンインストールもいつでも1行です：`~/agent-batch-skill/uninstall.sh`
 
-アンインストールはいつでも1行で可能です：
+---
 
+## 10秒で手元診断・追試する（コード書き換えゼロ）
+
+### 1. 自分の過去セッションで起きた往復・即興ワンライナーを無料診断（完全オフライン）
+手元の `~/.claude/projects` と `~/.codex/sessions` を読み取り専用で走査します（外部通信ゼロ・ファイルパスや会話文の出力ゼロ）：
 ```bash
-~/agent-batch-skill/uninstall.sh
+python3 ~/.agents/skills/agent-batch/scripts/agent_batch.py audit --days 30
+```
+
+### 2. 公開ベンチマークを自分の環境で追試・採点する
+```bash
+python3 ~/.agents/skills/agent-batch/scripts/agent_batch.py bench init /tmp/abatch-suite
+python3 ~/.agents/skills/agent-batch/scripts/agent_batch.py bench grade /tmp/abatch-suite
 ```
 
 ---
 
-## 実測ベンチマークと反証テスト結果
+## 隔離実測ベンチマークと正直な開示
 
-内蔵の `bench` ハーネス（課題1: 18ファイル69か所リネーム＋部分一致の罠16か所、課題2: 12ファイル設定横断調査、課題3: 5ファイル別ロジック非同型編集＝反証課題）による隔離実測値：
+<p align="center">
+  <img src="assets/benchmark-chart.svg" alt="Benchmark Chart" width="100%">
+</p>
 
-| モデル | 課題 | 従来（スキルなし） | `agent-batch` 導入後 | 効果と安全性 |
-|---|---|---|---|---|
-| **Gemini 4 Neon (High)** | 18ファイル置換＋罠16か所（本番57KB固定文環境） | 160.9秒 · 累計入力 605,444 | **88.8秒 · 累計入力 152,595** | **累計入力 -74.8% · 約1.8倍速 · 罠破損0件** |
-| **Gemini 4 Neon (High)** | 18ファイル置換＋罠16か所（単体環境） | 57.0秒 · 新規入力 42,944 | **46.5秒 · 新規入力 23,710** | **新規入力 -44.8% · 時間 -18.4% · 罠破損0件** |
-| **Gemini 4 Hydrogen (Med)** | 18ファイル置換＋罠16か所 | 25.5秒 · 累計入力 88,843 | **27.5秒 · 累計入力 69,680** | **累計入力 -21.6% · 出力 -14.2% · 罠破損0件** |
-| **Gemini 4 Hydrogen (Med)** | 12ファイル横断調査（`peek`） | 60秒超（未完了） | **31.0秒 · 新規入力 11,448** | **`peek` 1往復で一発完走 · 正答率100%** |
-| **Claude Opus 5.5 (Med)** | 18ファイル置換＋罠16か所 | 29.3秒 · 累計入力 104,972 | **23.8秒 · 累計入力 117,154** | **時間 -18.8%高速化 (1.23倍速) · 罠破損0件（大規模置換でオンデマンド利用が最適）** |
-| **OpenAI Codex (GPT-6.2 Sol)** | 18ファイル置換＋罠16か所 | 53.3秒 · 出力 527 | **46.9秒 · 出力 427** | **時間 -12.0%短縮 · 出力 -19.0% · 罠破損0件** |
-| **反証課題（非同型5ファイル別ロジック編集）** | ファイルごとに異なる仕様実装 | 45.5秒 · 合格 (100%) | **50.6秒 · 合格 (100%)** | **弊害・誤置換0件（境界ルール通り標準編集を選択）** |
+最大値（本番57KB文脈での **入力トークン -74.8%・約1.8倍速・罠16か所の誤置換0件**）だけでなく、小規模18ファイル時に Claude Opus で入力が +11.6% になる条件（時間は -18.8% 短縮・30ファイル以上で逆転）や、非同型5ファイル編集の反証テスト（退行0件）もすべて [**docs/BENCHMARKS.md**](docs/BENCHMARKS.md) に包み隠さず公開しています。
 
 ---
 
-## 今後も使える自動検証ハーネス（`bench`）
+## 絶対に壊さない「5重の安全契約」
 
-新しいモデルやルールを試すときは、導入前に3種類の隔離課題（同型＋罠・横断調査・非同型反証）を2コマンドで採点できます：
-
-```bash
-python3 skills/agent-batch/scripts/agent_batch.py bench init /tmp/my-bench
-# 対象エージェントで課題を実行後:
-python3 skills/agent-batch/scripts/agent_batch.py bench grade /tmp/my-bench
-```
+1. **語境界ガード (`--word`)**: 長い別識別子（`computeOrderSubtotalLegacy` 等）を1文字も傷つけない。
+2. **近似識別子（罠）の自動検知**: `--word` 省略時でも近似識別子があれば **0バイト書き込みのまま安全停止**。
+3. **件数アサート (`--expect-files` / `--expect-total`)**: 想定件数と1件でも違えば書き込み前に停止。
+4. **改行コード (`CRLF`/`LF`) と実行権限の保持 ＋ `os.replace()` 原子更新**。
+5. **テスト一体実行 ＋ 失敗時自動ロールバック (`--verify`)**: テストが落ちたら全ファイルを元のバイト列へ自動復元。
 
 ## ライセンス
 

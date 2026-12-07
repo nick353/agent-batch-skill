@@ -816,8 +816,339 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 2
 
 
+
+
+_ADHOC_ONELINER_RE = re.compile(
+    r"(?:\bpython3?\s+-c\b|\bsed\s+-i\b|\bperl\s+-(?:pi|i)\b)"
+)
+_SHELL_WRAPPER_RE = re.compile(
+    r"^\s*(?:(?:/usr)?/bin/(?:ba|z|da)?sh|(?:ba|z|da)?sh)\s+-[A-Za-z]*c\s+"
+)
+_READ_CMD_RE = re.compile(
+    r"^\s*['\"]?\s*(?:rg|grep|/usr/bin/grep|command\s+rg|cat|sed\s+-n|head|tail|nl|find)\b"
+)
+
+
+def _unwrap_shell_cmd(cmd: str) -> str:
+    s = _SHELL_WRAPPER_RE.sub("", cmd.strip(), count=1).strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+        s = s[1:-1].strip()
+    return s
+
+
+def _classify_bash_cmd(raw_cmd: str) -> Tuple[str, int, int]:
+    """Return (kind, adhoc_count, abatch_count) for a shell command string."""
+    cmd = _unwrap_shell_cmd(raw_cmd)
+    if "agent_batch.py" in cmd:
+        return ("abatch", 0, 1)
+    if _ADHOC_ONELINER_RE.search(cmd):
+        return ("other", 1, 0)
+    if _READ_CMD_RE.search(cmd):
+        return ("read", 0, 0)
+    return ("other", 0, 0)
+
+
+def _extract_turn_events_from_claude_obj(obj: dict) -> Optional[Tuple[str, int, bool, int, int, int]]:
+    """Return (kind, total_input_tokens, has_usage, adhoc_count, abatch_count, tool_count)."""
+    if obj.get("type") != "assistant":
+        return None
+    msg = obj.get("message")
+    if not isinstance(msg, dict):
+        return None
+    content = msg.get("content")
+    if not isinstance(content, list):
+        return None
+
+    tool_kinds: List[str] = []
+    adhoc = 0
+    abatch = 0
+    read_tools = {"Read", "Grep", "Glob"}
+    edit_tools = {"Edit", "MultiEdit"}
+
+    for blk in content:
+        if not isinstance(blk, dict) or blk.get("type") != "tool_use":
+            continue
+        name = str(blk.get("name") or "")
+        if not name:
+            continue
+        if name in read_tools:
+            tool_kinds.append("read")
+        elif name in edit_tools:
+            tool_kinds.append("edit")
+        elif name == "Bash":
+            inp = blk.get("input") if isinstance(blk.get("input"), dict) else {}
+            bkind, badh, bab = _classify_bash_cmd(str(inp.get("command") or ""))
+            adhoc += badh
+            abatch += bab
+            tool_kinds.append("read" if bkind == "read" else "other")
+        else:
+            tool_kinds.append("other")
+
+    usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
+    has_usage = any(k in usage for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    in_tok = (
+        int(usage.get("input_tokens") or 0)
+        + int(usage.get("cache_creation_input_tokens") or 0)
+        + int(usage.get("cache_read_input_tokens") or 0)
+    )
+
+    if not tool_kinds and adhoc == 0 and abatch == 0:
+        if has_usage and in_tok > 0:
+            return ("usage_only", in_tok, True, 0, 0, 0)
+        return None
+
+    if tool_kinds and all(k == "read" for k in tool_kinds):
+        kind = "read"
+    elif tool_kinds and all(k == "edit" for k in tool_kinds):
+        kind = "edit"
+    else:
+        kind = "other"
+    return (kind, in_tok, has_usage, adhoc, abatch, len(tool_kinds))
+
+
+def _audit_jsonl_files(files: Sequence[Path]) -> Dict[str, object]:
+    sessions_scanned = 0
+    read_streaks = 0
+    compressible_read_turns = 0
+    measured_replayed_read_tokens = 0
+    unmeasured_compressible_read_turns = 0
+    edit_streaks = 0
+    edit_streak_turns = 0
+    adhoc_oneliners = 0
+    agent_batch_calls = 0
+
+    for fp in files:
+        claude_turns: Dict[str, Tuple[List[str], int, bool, int, int]] = {}
+        claude_order: List[str] = []
+        codex_seq: List[Tuple[str, int, bool, int, int]] = []
+        last_codex_turn_tokens = 0
+        has_codex_tokens = False
+        saw_any_line = False
+
+        try:
+            with fp.open("r", encoding="utf-8", errors="ignore") as fh:
+                for idx, line in enumerate(fh):
+                    if not line or line[0] != "{":
+                        continue
+                    saw_any_line = True
+                    # Fast substring prefilter: skip multi-MB blob/state lines before json.loads
+                    head = line[:220]
+                    if (
+                        '"assistant"' not in head
+                        and '"response_item"' not in head
+                        and '"token_usage_record"' not in head
+                    ):
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except Exception:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+
+                    otype = obj.get("type")
+                    if otype == "assistant":
+                        msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+                        tid = str(obj.get("requestId") or msg.get("id") or f"line_{idx}")
+                        ev = _extract_turn_events_from_claude_obj(obj)
+                        if ev is None:
+                            continue
+                        kind, in_tok, has_u, adhoc, abatch, _tc = ev
+                        if tid not in claude_turns:
+                            claude_order.append(tid)
+                            klist = [] if kind == "usage_only" else [kind]
+                            claude_turns[tid] = (klist, in_tok, has_u, adhoc, abatch)
+                        else:
+                            prev_kinds, prev_tok, prev_hu, prev_ad, prev_ab = claude_turns[tid]
+                            if kind != "usage_only":
+                                prev_kinds.append(kind)
+                            claude_turns[tid] = (
+                                prev_kinds,
+                                max(prev_tok, in_tok),
+                                prev_hu or has_u,
+                                prev_ad + adhoc,
+                                prev_ab + abatch,
+                            )
+                    elif otype == "token_usage_record":
+                        pl = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
+                        tu = pl.get("turn_token_usage") or pl.get("usage") or {}
+                        if isinstance(tu, dict):
+                            tok = int(tu.get("input_tokens") or tu.get("total_tokens") or 0)
+                            if tok > 0:
+                                last_codex_turn_tokens = tok
+                                has_codex_tokens = True
+                    elif otype == "response_item":
+                        pl = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
+                        ptype = pl.get("type")
+                        if ptype in ("custom_tool_call", "function_call"):
+                            tname = str(pl.get("name") or "")
+                            raw_in = pl.get("input") if ptype == "custom_tool_call" else pl.get("arguments")
+                            cmd_str = ""
+                            if isinstance(raw_in, str):
+                                cmd_str = raw_in
+                            elif isinstance(raw_in, dict):
+                                cc = raw_in.get("command") or raw_in.get("cmd") or ""
+                                cmd_str = " ".join(str(x) for x in cc) if isinstance(cc, list) else str(cc)
+                            if cmd_str.startswith("{"):
+                                try:
+                                    parsed_arg = json.loads(cmd_str)
+                                    if isinstance(parsed_arg, dict):
+                                        cc = parsed_arg.get("cmd") or parsed_arg.get("command") or ""
+                                        cmd_str = " ".join(str(x) for x in cc) if isinstance(cc, list) else str(cc)
+                                except Exception:
+                                    pass
+
+                            adhoc = 0
+                            abatch = 0
+                            kind = "other"
+                            if tname == "apply_patch":
+                                kind = "edit"
+                            elif tname in ("exec", "exec_command", "shell", "bash") or cmd_str:
+                                bkind, adhoc, abatch = _classify_bash_cmd(cmd_str)
+                                if bkind == "read":
+                                    kind = "read"
+                            codex_seq.append((kind, last_codex_turn_tokens, has_codex_tokens, adhoc, abatch))
+        except OSError:
+            continue
+
+        if not saw_any_line:
+            continue
+        sessions_scanned += 1
+
+        seq: List[Tuple[str, int, bool, int, int]] = []
+        for tid in claude_order:
+            kinds, tok, hu, ad, ab = claude_turns[tid]
+            if not kinds and ad == 0 and ab == 0:
+                continue
+            if kinds and all(k == "read" for k in kinds):
+                merged_kind = "read"
+            elif kinds and all(k == "edit" for k in kinds):
+                merged_kind = "edit"
+            else:
+                merged_kind = "other"
+            seq.append((merged_kind, tok, hu, ad, ab))
+        seq.extend(codex_seq)
+
+        cur_kind = ""
+        cur_items: List[Tuple[int, bool]] = []
+
+        def flush_streak(k: str, items: List[Tuple[int, bool]]) -> None:
+            nonlocal read_streaks, compressible_read_turns, measured_replayed_read_tokens
+            nonlocal unmeasured_compressible_read_turns, edit_streaks, edit_streak_turns
+            if len(items) < 3:
+                return
+            if k == "read":
+                read_streaks += 1
+                for tok, hu in items[1:]:
+                    compressible_read_turns += 1
+                    if hu and tok > 0:
+                        measured_replayed_read_tokens += tok
+                    else:
+                        unmeasured_compressible_read_turns += 1
+            elif k == "edit":
+                edit_streaks += 1
+                edit_streak_turns += len(items)
+
+        for kind, tok, hu, ad, ab in seq:
+            adhoc_oneliners += ad
+            agent_batch_calls += ab
+            if kind in ("read", "edit") and kind == cur_kind:
+                cur_items.append((tok, hu))
+            else:
+                flush_streak(cur_kind, cur_items)
+                if kind in ("read", "edit"):
+                    cur_kind = kind
+                    cur_items = [(tok, hu)]
+                else:
+                    cur_kind = ""
+                    cur_items = []
+        flush_streak(cur_kind, cur_items)
+
+    return {
+        "sessions_scanned": sessions_scanned,
+        "read_pingpong_streaks": read_streaks,
+        "compressible_read_turns": compressible_read_turns,
+        "measured_replayed_read_tokens": measured_replayed_read_tokens,
+        "unmeasured_compressible_read_turns": unmeasured_compressible_read_turns,
+        "multi_edit_streaks": edit_streaks,
+        "multi_edit_turns": edit_streak_turns,
+        "fragile_adhoc_oneliners": adhoc_oneliners,
+        "agent_batch_calls": agent_batch_calls,
+    }
+
+
+def _format_tok(n: int) -> str:
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.2f}M ({n:,})"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}K ({n:,})"
+    return f"{n:,}"
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    import time
+
+    home = Path.home()
+    claude_dir = Path(args.claude_dir).expanduser() if args.claude_dir else (home / ".claude" / "projects")
+    codex_dir = Path(args.codex_dir).expanduser() if args.codex_dir else (home / ".codex" / "sessions")
+
+    cutoff = 0.0
+    if args.days > 0:
+        cutoff = time.time() - (args.days * 86400.0)
+
+    candidates: List[Tuple[float, Path]] = []
+    for root in (claude_dir, codex_dir):
+        if not root.exists():
+            continue
+        for fp in root.rglob("*.jsonl"):
+            try:
+                st = fp.stat()
+            except OSError:
+                continue
+            if cutoff > 0.0 and st.st_mtime < cutoff:
+                continue
+            candidates.append((st.st_mtime, fp))
+
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    total_found = len(candidates)
+    skipped_files = max(0, total_found - args.max_files)
+    selected = [fp for _, fp in candidates[: args.max_files]]
+
+    stats = _audit_jsonl_files(selected)
+    stats["days_window"] = args.days
+    stats["files_matched"] = total_found
+    stats["files_skipped_by_cap"] = skipped_files
+
+    if args.json:
+        print(json.dumps(stats, indent=2, ensure_ascii=False))
+        return 0
+
+    window_label = f"last {args.days} days" if args.days > 0 else "all time"
+    cap_note = f" (+{skipped_files:,} older skipped by --max-files)" if skipped_files > 0 else ""
+    unmeas = int(stats["unmeasured_compressible_read_turns"])
+    unmeas_note = f" (+{unmeas:,} turns without usage metadata)" if unmeas > 0 else ""
+
+    lines = [
+        "╭────────────────────────────────────────────────────────────────────╮",
+        "│  Agent Batch — Local Session Token Waste Audit (100% Offline)      │",
+        "╰────────────────────────────────────────────────────────────────────╯",
+        f"  Window             : {window_label}",
+        f"  Sessions scanned   : {stats['sessions_scanned']:,}{cap_note}",
+        "  ──────────────────────────────────────────────────────────────────",
+        f"  Read ping-pong     : {stats['read_pingpong_streaks']:,} streaks (3+ consecutive Read/Grep turns)",
+        f"  Compressible turns : {stats['compressible_read_turns']:,} extra turns replaceable by 1 `peek`/`slice`",
+        f"  Replayed input tok : {_format_tok(int(stats['measured_replayed_read_tokens']))} measured{unmeas_note}",
+        f"  Ad-hoc one-liners  : {stats['fragile_adhoc_oneliners']:,} fragile `python -c` / `sed -i` / `perl -pi` calls",
+        f"  Multi-edit streaks : {stats['multi_edit_streaks']:,} streaks ({stats['multi_edit_turns']:,} turns; ~32% typically homogeneous)",
+        f"  Agent Batch used   : {stats['agent_batch_calls']:,} calls",
+        "  ──────────────────────────────────────────────────────────────────",
+        "  Fix in 1 line      : npx skills add nick353/agent-batch-skill -g",
+    ]
+    print("\n".join(lines))
+    return 0
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="agent_batch.py", description="Atomic multi-file search, slice, replace & bench CLI.")
+    p = argparse.ArgumentParser(prog="agent_batch.py", description="Atomic multi-file search, slice, replace, bench & local token-waste audit CLI.")
     sub = p.add_subparsers(dest="subcmd", required=True)
 
     sp_peek = sub.add_parser("peek", help="Search and extract line-numbered context within a strict output cap.")
@@ -861,6 +1192,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp_bench.add_argument("dir", help="Target directory for benchmark workspace.")
     sp_bench.add_argument("--task", action="append", choices=list(BENCH_TASKS), help="Grade specific task(s); defaults to all 3.")
     sp_bench.set_defaults(func=cmd_bench)
+
+    sp_audit = sub.add_parser("audit", help="Scan local Claude Code / Codex logs offline to quantify compressible read ping-pong & ad-hoc one-liners.")
+    sp_audit.add_argument("--days", type=int, default=30, help="Lookback window in days (default: 30; 0 for all time).")
+    sp_audit.add_argument("--max-files", type=int, default=120, help="Max recent session files to scan (default: 120).")
+    sp_audit.add_argument("--claude-dir", help="Override ~/.claude/projects directory.")
+    sp_audit.add_argument("--codex-dir", help="Override ~/.codex/sessions directory.")
+    sp_audit.add_argument("--json", action="store_true", help="Emit machine-readable JSON stats.")
+    sp_audit.set_defaults(func=cmd_audit)
 
     return p
 

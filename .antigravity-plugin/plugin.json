@@ -1,0 +1,21 @@
+{
+  "name": "agent-batch",
+  "displayName": "Agent Batch",
+  "version": "1.0.0",
+  "description": "Zero-dependency multi-file peek, slice, word-boundary replace with auto-rollback, A/B bench & token audit.",
+  "category": "Developer Tools",
+  "keywords": [
+    "agent-skills",
+    "token-optimization",
+    "refactoring",
+    "safety",
+    "benchmark"
+  ],
+  "author": {
+    "name": "nick353",
+    "url": "https://github.com/nick353"
+  },
+  "homepage": "https://github.com/nick353/agent-batch-skill",
+  "repository": "https://github.com/nick353/agent-batch-skill",
+  "license": "MIT"
+}

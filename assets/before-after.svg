@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" role="img" aria-label="Without Agent Batch vs With Agent Batch">
+  <rect width="960" height="360" rx="16" fill="#0D1117" stroke="#262E3A" stroke-width="2"/>
+
+  <!-- Left Panel: Without -->
+  <rect x="24" y="24" width="444" height="312" rx="12" fill="#141820" stroke="#4C1D24" stroke-width="1.5"/>
+  <rect x="42" y="42" width="196" height="24" rx="6" fill="#3B1419"/>
+  <text x="54" y="58" fill="#F87171" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700">WITHOUT AGENT BATCH</text>
+  <text x="318" y="58" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">605,444 in · 160.9s</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5">
+    <text x="44" y="94" fill="#94A3B8">Turn 01: Grep("computeOrderSubtotal")</text>
+    <text x="44" y="118" fill="#94A3B8">Turn 02..19: Read(file_01) ... Read(file_18)</text>
+    <text x="60" y="138" fill="#F87171">↳ Re-sends 57 KB history 18 times in a row</text>
+    <text x="44" y="168" fill="#CBD5E1">Turn 20: Bash("python3 -c 'for f in ...'")</text>
+    <text x="60" y="188" fill="#F87171">✗ SyntaxError: unterminated string literal</text>
+    <text x="44" y="218" fill="#CBD5E1">Turn 21: Bash("sed -i s/old/new/g src/*.py")</text>
+    <text x="60" y="238" fill="#F87171">✗ Corrupted `computeOrderSubtotalLegacy`!</text>
+    <text x="44" y="268" fill="#94A3B8">Turn 22..29: Manual git diff &amp; emergency fixups</text>
+  </g>
+  <rect x="42" y="290" width="408" height="30" rx="6" fill="#261317"/>
+  <text x="56" y="309" fill="#FCA5A5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">Result: 25+ turns · High cache/input burn · Fragile</text>
+
+  <!-- Right Panel: With Agent Batch -->
+  <rect x="492" y="24" width="444" height="312" rx="12" fill="#121A18" stroke="#14532D" stroke-width="1.5"/>
+  <rect x="510" y="42" width="174" height="24" rx="6" fill="#0F2E22"/>
+  <text x="522" y="58" fill="#34D399" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700">WITH AGENT BATCH</text>
+  <text x="786" y="58" fill="#34D399" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700">152,595 in · 88.8s</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5">
+    <text x="512" y="94" fill="#E2E8F0">Turn 01: agent_batch.py peek "computeOrder..." --word</text>
+    <text x="528" y="114" fill="#34D399">✓ All hits + context in 1 capped response (&lt;8.5 KB)</text>
+
+    <text x="512" y="148" fill="#E2E8F0">Turn 02: agent_batch.py replace \</text>
+    <text x="528" y="168" fill="#CBD5E1">--old "computeOrderSubtotal" \</text>
+    <text x="528" y="188" fill="#CBD5E1">--new "calculateOrderNetSubtotal" --word \</text>
+    <text x="528" y="208" fill="#CBD5E1">--expect-files 18 --expect-total 69 \</text>
+    <text x="528" y="228" fill="#CBD5E1">--verify "pytest -q" src/ tests/</text>
+    <text x="528" y="254" fill="#34D399">✓ 69 replaced · 16 traps untouched · tests green</text>
+    <text x="528" y="274" fill="#94A3B8">(Auto-restores exact bytes if --verify fails)</text>
+  </g>
+  <rect x="510" y="290" width="408" height="30" rx="6" fill="#0F291E"/>
+  <text x="524" y="309" fill="#6EE7B7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">Result: 2 turns · -74.8% input tokens · 0 broken traps</text>
+</svg>
