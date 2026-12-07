@@ -243,6 +243,14 @@ class AgentBatchTests(unittest.TestCase):
             self.assertNotIn(secret_marker, p_human.stdout)
             self.assertIn("76.0K (76,000) measured", p_human.stdout)
 
+            env_cp = dict(os.environ, PYTHONIOENCODING="cp1252")
+            p_cp1252 = subprocess.run(
+                [sys.executable, str(SCRIPT), "audit", "--days", "0", "--claude-dir", str(cdir), "--codex-dir", str(xdir)],
+                capture_output=True, text=True, encoding="cp1252", env=env_cp
+            )
+            self.assertEqual(p_cp1252.returncode, 0, p_cp1252.stderr)
+            self.assertIn("+--------------------------------------------------------------------+", p_cp1252.stdout)
+
     def test_plugin_manifests_and_svg_assets_are_valid(self):
         import xml.etree.ElementTree as ET
 

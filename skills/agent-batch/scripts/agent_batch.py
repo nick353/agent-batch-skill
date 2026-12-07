@@ -1128,20 +1128,33 @@ def cmd_audit(args: argparse.Namespace) -> int:
     unmeas = int(stats["unmeasured_compressible_read_turns"])
     unmeas_note = f" (+{unmeas:,} turns without usage metadata)" if unmeas > 0 else ""
 
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        "╭─╮│╰╯—".encode(enc)
+        top_b = "╭────────────────────────────────────────────────────────────────────╮"
+        mid_b = "│  Agent Batch — Local Session Token Waste Audit (100% Offline)      │"
+        bot_b = "╰────────────────────────────────────────────────────────────────────╯"
+        sep_b = "  ──────────────────────────────────────────────────────────────────"
+    except Exception:
+        top_b = "+--------------------------------------------------------------------+"
+        mid_b = "|  Agent Batch - Local Session Token Waste Audit (100% Offline)      |"
+        bot_b = "+--------------------------------------------------------------------+"
+        sep_b = "  ------------------------------------------------------------------"
+
     lines = [
-        "╭────────────────────────────────────────────────────────────────────╮",
-        "│  Agent Batch — Local Session Token Waste Audit (100% Offline)      │",
-        "╰────────────────────────────────────────────────────────────────────╯",
+        top_b,
+        mid_b,
+        bot_b,
         f"  Window             : {window_label}",
         f"  Sessions scanned   : {stats['sessions_scanned']:,}{cap_note}",
-        "  ──────────────────────────────────────────────────────────────────",
+        sep_b,
         f"  Read ping-pong     : {stats['read_pingpong_streaks']:,} streaks (3+ consecutive Read/Grep turns)",
         f"  Compressible turns : {stats['compressible_read_turns']:,} extra turns replaceable by 1 `peek`/`slice`",
         f"  Replayed input tok : {_format_tok(int(stats['measured_replayed_read_tokens']))} measured{unmeas_note}",
         f"  Ad-hoc one-liners  : {stats['fragile_adhoc_oneliners']:,} fragile `python -c` / `sed -i` / `perl -pi` calls",
         f"  Multi-edit streaks : {stats['multi_edit_streaks']:,} streaks ({stats['multi_edit_turns']:,} turns; ~32% typically homogeneous)",
         f"  Agent Batch used   : {stats['agent_batch_calls']:,} calls",
-        "  ──────────────────────────────────────────────────────────────────",
+        sep_b,
         "  Fix in 1 line      : npx skills add nick353/agent-batch-skill -g",
     ]
     print("\n".join(lines))
